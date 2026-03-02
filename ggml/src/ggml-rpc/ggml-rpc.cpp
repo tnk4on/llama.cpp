@@ -25,6 +25,9 @@
 #  include <netinet/tcp.h>
 #  include <netdb.h>
 #  include <unistd.h>
+#  if defined(__linux__)
+#    include <linux/vm_sockets.h>
+#  endif
 #endif
 #include <cstring>
 #include <fstream>
@@ -339,6 +342,25 @@ static std::shared_ptr<socket_t> socket_connect(const char * host, int port) {
     return sock_ptr;
 }
 
+#if defined(__linux__)
+static std::shared_ptr<socket_t> socket_connect_vsock(unsigned int cid, unsigned int port) {
+    auto sockfd = socket(AF_VSOCK, SOCK_STREAM, 0);
+    auto sock_ptr = make_socket(sockfd);
+    if (sock_ptr == nullptr) {
+        return nullptr;
+    }
+    struct sockaddr_vm addr{};
+    addr.svm_family = AF_VSOCK;
+    addr.svm_cid    = cid;
+    addr.svm_port   = port;
+    if (connect(sock_ptr->fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        GGML_LOG_ERROR("Failed to connect to vsock %u:%u\n", cid, port);
+        return nullptr;
+    }
+    return sock_ptr;
+}
+#endif
+
 static std::shared_ptr<socket_t> socket_accept(sockfd_t srv_sockfd) {
     auto client_socket_fd = accept(srv_sockfd, NULL, NULL);
     auto client_socket = make_socket(client_socket_fd);
@@ -456,6 +478,27 @@ static bool parse_endpoint(const std::string & endpoint, std::string & host, int
     return true;
 }
 
+// Check if endpoint uses vsock:// scheme
+static bool is_vsock_endpoint(const std::string & endpoint) {
+    return endpoint.find("vsock://") == 0;
+}
+
+// Parse vsock://CID:PORT → (cid, port)
+static bool parse_vsock_endpoint(const std::string & endpoint, unsigned int & cid, unsigned int & port) {
+    // Format: vsock://CID:PORT
+    if (!is_vsock_endpoint(endpoint)) {
+        return false;
+    }
+    std::string addr = endpoint.substr(8); // skip "vsock://"
+    size_t pos = addr.find(':');
+    if (pos == std::string::npos) {
+        return false;
+    }
+    cid  = (unsigned int)std::stoul(addr.substr(0, pos));
+    port = (unsigned int)std::stoul(addr.substr(pos + 1));
+    return true;
+}
+
 // RPC request : | rpc_cmd (1 byte) | request_size (8 bytes) | request_data (request_size bytes) |
 // No response
 static bool send_rpc_cmd(const std::shared_ptr<socket_t> & sock, enum rpc_cmd cmd, const void * input, size_t input_size) {
@@ -521,26 +564,42 @@ static std::shared_ptr<socket_t> get_socket(const std::string & endpoint) {
             return sock;
         }
     }
-    std::string host;
-    int port;
-    if (!parse_endpoint(endpoint, host, port)) {
-        GGML_LOG_ERROR("Failed to parse endpoint: %s\n", endpoint.c_str());
-        return nullptr;
-    }
-#ifdef _WIN32
-    if (!initialized) {
-        WSADATA wsaData;
-        int res = WSAStartup(MAKEWORD(2, 2), &wsaData);
-        if (res != 0) {
+    std::shared_ptr<socket_t> sock;
+
+#if defined(__linux__)
+    if (is_vsock_endpoint(endpoint)) {
+        unsigned int cid, vport;
+        if (!parse_vsock_endpoint(endpoint, cid, vport)) {
+            GGML_LOG_ERROR("Failed to parse vsock endpoint: %s\n", endpoint.c_str());
             return nullptr;
         }
-        initialized = true;
-    }
-#else
-    GGML_UNUSED(initialized);
+        sock = socket_connect_vsock(cid, vport);
+    } else
 #endif
-    auto sock = socket_connect(host.c_str(), port);
+    {
+        std::string host;
+        int port;
+        if (!parse_endpoint(endpoint, host, port)) {
+            GGML_LOG_ERROR("Failed to parse endpoint: %s\n", endpoint.c_str());
+            return nullptr;
+        }
+#ifdef _WIN32
+        if (!initialized) {
+            WSADATA wsaData;
+            int res = WSAStartup(MAKEWORD(2, 2), &wsaData);
+            if (res != 0) {
+                return nullptr;
+            }
+            initialized = true;
+        }
+#else
+        GGML_UNUSED(initialized);
+#endif
+        sock = socket_connect(host.c_str(), port);
+    }
+
     if (sock == nullptr) {
+        GGML_LOG_ERROR("Failed to connect to %s\n", endpoint.c_str());
         return nullptr;
     }
     if (!check_server_version(sock)) {
