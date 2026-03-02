@@ -1,25 +1,26 @@
 #include "ggml-rpc.h"
 #ifdef _WIN32
-#  define NOMINMAX
-#  define DIRECTORY_SEPARATOR '\\'
-#  include <windows.h>
-#  include <fcntl.h>
-#  include <io.h>
+#    define NOMINMAX
+#    define DIRECTORY_SEPARATOR '\\'
+#    include <fcntl.h>
+#    include <io.h>
+#    include <windows.h>
 #else
-#  define DIRECTORY_SEPARATOR '/'
-#  include <unistd.h>
-#  include <sys/stat.h>
+#    define DIRECTORY_SEPARATOR '/'
+#    include <sys/stat.h>
+#    include <unistd.h>
 #endif
-#include <string>
 #include <stdio.h>
-#include <vector>
+
 #include <algorithm>
-#include <thread>
 #include <regex>
+#include <string>
+#include <thread>
+#include <vector>
 
 #if defined(__linux__)
-#include <sys/types.h>
-#include <pwd.h>
+#    include <pwd.h>
+#    include <sys/types.h>
 #endif
 
 // NOTE: this is copied from common.cpp to avoid linking with libcommon
@@ -29,14 +30,14 @@ static std::wstring utf8_to_wstring(const std::string & str) {
         return std::wstring();
     }
 
-    int size = MultiByteToWideChar(CP_UTF8, 0, str.c_str(), (int)str.size(), NULL, 0);
+    int size = MultiByteToWideChar(CP_UTF8, 0, str.c_str(), (int) str.size(), NULL, 0);
 
     if (size <= 0) {
         return std::wstring();
     }
 
     std::wstring wstr(size, 0);
-    MultiByteToWideChar(CP_UTF8, 0, str.c_str(), (int)str.size(), &wstr[0], size);
+    MultiByteToWideChar(CP_UTF8, 0, str.c_str(), (int) str.size(), &wstr[0], size);
 
     return wstr;
 }
@@ -92,12 +93,12 @@ static bool fs_create_directory_with_parents(const std::string & path) {
         return S_ISDIR(info.st_mode);
     }
 
-    size_t pos_slash = 1; // skip leading slashes for directory creation
+    size_t pos_slash = 1;  // skip leading slashes for directory creation
 
     // process path from front to back, procedurally creating directories
     while ((pos_slash = path.find('/', pos_slash)) != std::string::npos) {
         const std::string subpath = path.substr(0, pos_slash);
-        struct stat info;
+        struct stat       info;
 
         // if the path already exists, ensure that it's a directory
         if (stat(subpath.c_str(), &info) == 0) {
@@ -116,13 +117,13 @@ static bool fs_create_directory_with_parents(const std::string & path) {
     }
 
     return true;
-#endif // _WIN32
+#endif  // _WIN32
 }
 
 // NOTE: this is copied from common.cpp to avoid linking with libcommon
 static std::string fs_get_cache_directory() {
-    std::string cache_directory = "";
-    auto ensure_trailing_slash = [](std::string p) {
+    std::string cache_directory       = "";
+    auto        ensure_trailing_slash = [](std::string p) {
         // Make sure to add trailing slash
         if (p.back() != DIRECTORY_SEPARATOR) {
             p += DIRECTORY_SEPARATOR;
@@ -132,24 +133,23 @@ static std::string fs_get_cache_directory() {
     if (getenv("LLAMA_CACHE")) {
         cache_directory = std::getenv("LLAMA_CACHE");
     } else {
-#if defined(__linux__) || defined(__FreeBSD__) || defined(_AIX) || \
-    defined(__OpenBSD__) || defined(__NetBSD__)
+#if defined(__linux__) || defined(__FreeBSD__) || defined(_AIX) || defined(__OpenBSD__) || defined(__NetBSD__)
         if (std::getenv("XDG_CACHE_HOME")) {
             cache_directory = std::getenv("XDG_CACHE_HOME");
         } else if (std::getenv("HOME")) {
             cache_directory = std::getenv("HOME") + std::string("/.cache/");
         } else {
-#if defined(__linux__)
+#    if defined(__linux__)
             /* no $HOME is defined, fallback to getpwuid */
-            struct passwd *pw = getpwuid(getuid());
+            struct passwd * pw = getpwuid(getuid());
             if ((!pw) || (!pw->pw_dir)) {
                 throw std::runtime_error("Failed to find $HOME directory");
             }
 
             cache_directory = std::string(pw->pw_dir) + std::string("/.cache/");
-#else /* defined(__linux__) */
+#    else  /* defined(__linux__) */
             throw std::runtime_error("Failed to find $HOME directory");
-#endif /* defined(__linux__) */
+#    endif /* defined(__linux__) */
         }
 #elif defined(__APPLE__)
         cache_directory = std::getenv("HOME") + std::string("/Library/Caches/");
@@ -158,7 +158,7 @@ static std::string fs_get_cache_directory() {
 #elif defined(__EMSCRIPTEN__)
         GGML_ABORT("not implemented on this platform");
 #else
-#  error Unknown architecture
+#    error Unknown architecture
 #endif
         cache_directory = ensure_trailing_slash(cache_directory);
         cache_directory += "llama.cpp";
@@ -167,10 +167,10 @@ static std::string fs_get_cache_directory() {
 }
 
 struct rpc_server_params {
-    std::string              host        = "127.0.0.1";
-    int                      port        = 50052;
-    bool                     use_cache   = false;
-    int                      n_threads   = std::max(1U, std::thread::hardware_concurrency()/2);
+    std::string              host      = "127.0.0.1";
+    int                      port      = 50052;
+    bool                     use_cache = false;
+    int                      n_threads = std::max(1U, std::thread::hardware_concurrency() / 2);
     std::vector<std::string> devices;
 };
 
@@ -178,7 +178,8 @@ static void print_usage(int /*argc*/, char ** argv, rpc_server_params params) {
     fprintf(stderr, "Usage: %s [options]\n\n", argv[0]);
     fprintf(stderr, "options:\n");
     fprintf(stderr, "  -h, --help                       show this help message and exit\n");
-    fprintf(stderr, "  -t, --threads N                  number of threads for the CPU device (default: %d)\n", params.n_threads);
+    fprintf(stderr, "  -t, --threads N                  number of threads for the CPU device (default: %d)\n",
+            params.n_threads);
     fprintf(stderr, "  -d, --device <dev1,dev2,...>     comma-separated list of devices\n");
     fprintf(stderr, "  -H, --host HOST                  host to bind to (default: %s)\n", params.host.c_str());
     fprintf(stderr, "  -p, --port PORT                  port to bind to (default: %d)\n", params.port);
@@ -208,14 +209,14 @@ static bool rpc_server_params_parse(int argc, char ** argv, rpc_server_params & 
             if (++i >= argc) {
                 return false;
             }
-            const std::regex regex{ R"([,/]+)" };
-            std::string dev_str = argv[i];
+            const std::regex           regex{ R"([,/]+)" };
+            std::string                dev_str = argv[i];
             std::sregex_token_iterator iter(dev_str.begin(), dev_str.end(), regex, -1);
             std::sregex_token_iterator end;
-            for ( ; iter != end; ++iter) {
+            for (; iter != end; ++iter) {
                 try {
                     params.devices.push_back(*iter);
-                } catch (const std::exception & ) {
+                } catch (const std::exception &) {
                     fprintf(stderr, "error: invalid device: %s\n", iter->str().c_str());
                     return false;
                 }
@@ -256,7 +257,8 @@ static std::vector<ggml_backend_dev_t> get_devices(const rpc_server_params & par
                     auto * dev = ggml_backend_dev_get(i);
                     size_t free, total;
                     ggml_backend_dev_memory(dev, &free, &total);
-                    printf("  %s: %s (%zu MiB, %zu MiB free)\n", ggml_backend_dev_name(dev), ggml_backend_dev_description(dev), total / 1024 / 1024, free / 1024 / 1024);
+                    printf("  %s: %s (%zu MiB, %zu MiB free)\n", ggml_backend_dev_name(dev),
+                           ggml_backend_dev_description(dev), total / 1024 / 1024, free / 1024 / 1024);
                 }
                 return {};
             }
@@ -308,9 +310,14 @@ int main(int argc, char * argv[]) {
         fprintf(stderr, "No devices found\n");
         return 1;
     }
-    std::string endpoint = params.host + ":" + std::to_string(params.port);
+    std::string endpoint;
+    if (params.host.find("unix://") == 0) {
+        endpoint = params.host;
+    } else {
+        endpoint = params.host + ":" + std::to_string(params.port);
+    }
     const char * cache_dir = nullptr;
-    std::string cache_dir_str;
+    std::string  cache_dir_str;
     if (params.use_cache) {
         cache_dir_str = fs_get_cache_directory() + "rpc/";
         if (!fs_create_directory_with_parents(cache_dir_str)) {
@@ -326,7 +333,8 @@ int main(int argc, char * argv[]) {
         return 1;
     }
 
-    auto start_server_fn = (decltype(ggml_backend_rpc_start_server)*) ggml_backend_reg_get_proc_address(reg, "ggml_backend_rpc_start_server");
+    auto start_server_fn = (decltype(ggml_backend_rpc_start_server) *) ggml_backend_reg_get_proc_address(
+        reg, "ggml_backend_rpc_start_server");
     if (!start_server_fn) {
         fprintf(stderr, "Failed to obtain RPC backend start server function\n");
         return 1;
